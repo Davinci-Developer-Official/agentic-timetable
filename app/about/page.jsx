@@ -50,8 +50,10 @@ export default function AboutPage() {
           <h2>Key Capabilities</h2>
           <ul style={{ margin: "10px 0 0", paddingLeft: "20px", display: "grid", gap: "6px" }}>
             <li>
-              <strong>Smart Excel Parsing</strong>: Extracts lecturer, unit code, unit name, venue,
-              and delivery mode (in-person, online, self-paced) across all workbook sheets.
+              <strong>Smart PDF &amp; Excel Parsing</strong>: Accepts both <code>.pdf</code>{" "}
+              timetables (grid tables or row lists) and <code>.xlsx/.xls</code> workbooks,
+              extracting lecturer, unit code, unit name, venue, and delivery mode (in-person, online,
+              self-paced).
             </li>
             <li>
               <strong>Tool-Calling Timetable Agent</strong>: Answers natural-language questions
@@ -99,7 +101,7 @@ export default function AboutPage() {
             </li>
             <li>
               <code>POST /api/upload</code> (or <code>POST /file</code>) — Upload &amp; live-reload
-              Excel timetable
+              PDF or Excel timetable
             </li>
             <li>
               <code>POST /api/export/ics</code> — Export selected slots or course as{" "}

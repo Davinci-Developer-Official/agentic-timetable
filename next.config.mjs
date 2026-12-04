@@ -1,6 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  serverExternalPackages: ["xlsx"],
+  serverExternalPackages: ["xlsx", "unpdf"],
   outputFileTracingIncludes: {
     "/api/**": ["./structured.json"],
     "/*": ["./structured.json"]

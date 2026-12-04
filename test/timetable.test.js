@@ -8,7 +8,8 @@ const {
   parseCellValue,
   parseRows,
   parseWorkbook,
-  parseWorkbookBuffer
+  parseWorkbookBuffer,
+  parsePdfBuffer
 } = require("../lib/parser");
 const { TimetableStore } = require("../lib/store");
 const { TimetableAgent } = require("../lib/agent");
@@ -116,6 +117,98 @@ test("TimetableAgent handles natural-language queries with tool traces", async (
   const lecRes = await agent.chat({ message: "Show classes taught by Samuel Mbugua" });
   assert.equal(lecRes.steps[0].tool, "search_classes");
   assert.ok(lecRes.slots.length > 0);
+});
+
+function buildMinimalPdfBuffer(entries) {
+  const escapePdfText = (str) =>
+    String(str).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+  const stream = [
+    "BT",
+    "/F1 10 Tf",
+    ...entries.map(([x, y, text]) => `1 0 0 1 ${x} ${y} Tm (${escapePdfText(text)}) Tj`),
+    "ET"
+  ].join("\n");
+
+  const objs = [
+    "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+    "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+    "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj",
+    "4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj",
+    `5 0 obj << /Length ${Buffer.byteLength(stream)} >> stream\n${stream}\nendstream endobj`
+  ];
+
+  let pdf = "%PDF-1.4\n";
+  const offsets = [0];
+  for (const obj of objs) {
+    offsets.push(Buffer.byteLength(pdf));
+    pdf += `${obj}\n`;
+  }
+  const xrefOffset = Buffer.byteLength(pdf);
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i < offsets.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  }
+  pdf += `trailer << /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+  return Buffer.from(pdf, "utf8");
+}
+
+test("parsePdfBuffer extracts grid timetable PDFs and updates TimetableStore", async () => {
+  const pdfBuf = buildMinimalPdfBuffer([
+    [40, 740, "BSCIT Y2S1"],
+    [140, 710, "0800-1100"],
+    [320, 710, "1100-1400"],
+    [40, 680, "Monday"],
+    [140, 680, "SAMUEL MBUGUA"],
+    [140, 668, "BAC 111 Financial Accounting L209"],
+    [320, 680, "FLORA MWANJA BCU 111 Communication Skills ONLINE"],
+    [40, 630, "Tuesday"],
+    [320, 630, "DR JANE DOE BCT 211 Data Structures LAB 2"]
+  ]);
+
+  const parsed = await parsePdfBuffer(pdfBuf, { filename: "zetech.pdf" });
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].course, "BSCIT Y2S1");
+  assert.equal(parsed[0].timetable.length, 2);
+
+  const mondaySlots = parsed[0].timetable[0].slots.filter((s) => s.value);
+  assert.equal(mondaySlots.length, 2);
+  assert.equal(mondaySlots[0].time, "0800-1100");
+  assert.equal(mondaySlots[0].unitCode, "BAC 111");
+  assert.equal(mondaySlots[0].venue, "L209");
+  assert.equal(mondaySlots[1].mode, "online");
+
+  const tmpPersist = path.join(os.tmpdir(), `agentic-tt-pdf-${Date.now()}.json`);
+  try {
+    const rt = getRuntime({
+      fresh: true,
+      isVercel: true,
+      dataFile: path.join(ROOT_DIR, "structured.json"),
+      persistFile: tmpPersist
+    });
+    const uploaded = await rt.store.replaceFromPdfBuffer(pdfBuf, "zetech.pdf");
+    assert.equal(uploaded.length, 1);
+    assert.ok(fs.existsSync(tmpPersist));
+  } finally {
+    if (fs.existsSync(tmpPersist)) fs.rmSync(tmpPersist, { force: true });
+  }
+});
+
+test("parsePdfBuffer falls back to line-based timetable PDFs", async () => {
+  const pdfBuf = buildMinimalPdfBuffer([
+    [40, 740, "BBIT Y1S1"],
+    [40, 700, "Wednesday 0800-1100 SAMUEL MBUGUA BIT 111 Intro to IT L102"],
+    [40, 680, "Friday 14:00-17:00 MARY WAMBUI BCU 112 Ethics ONLINE"]
+  ]);
+
+  const parsed = await parsePdfBuffer(pdfBuf, { filename: "bbit.pdf" });
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].course, "BBIT Y1S1");
+  const allSlots = parsed[0].timetable.flatMap((d) => d.slots);
+  assert.equal(allSlots.length, 2);
+  assert.equal(allSlots[0].unitCode, "BIT 111");
+  assert.equal(allSlots[0].venue, "L102");
+  assert.equal(allSlots[1].time, "1400-1700");
+  assert.equal(allSlots[1].mode, "online");
 });
 
 test("getRuntime supports Vercel tmp persistence from in-memory workbook buffer", () => {
